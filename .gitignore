@@ -1,0 +1,13 @@
+# Python 缓存
+__pycache__/
+*.py[cod]
+*.nbc
+*.nbi
+
+# 实验输出(图/视频/结果 JSON)
+data/
+
+# 环境与构建产物
+.venv/
+*.egg-info/
+.DS_Store

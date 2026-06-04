@@ -22,17 +22,17 @@ from compress.compressimg import MODELLIST,MODELQUADOWN
 #====BENCHMARK PARAMETERS====
 #Check before each run
 SEED  = 42
-AGENT = "Pi0_300MixLift" #Agent's name used for metadata
-BENCHMARKINFO = "test"   #output benchmark's folder name
+AGENT = "Pi05_300MixLift" #Agent's name used for metadata
+BENCHMARKINFO = "pi05_hevc"   #output benchmark's folder name
 PROMPT="Pick up the object" #Task prompt for agent
 HORIZON=250              # Maximum number of steps per episode
 SAVEVIDEO=False           #save video after each episode
-ISDISPLAY = True           #show Mujoco render while benchmark
+ISDISPLAY = False          #show Mujoco render while benchmark (headless 服务器须为 False)
 
 
 do_baseline = True       #run benchmark without compress
 num_steps_wait=50        #step to wait before each episode
-Control_freq=10          #control freqency for robosuite
+Control_freq=20          #control freqency for robosuite
 episodes_times=100       #episode times for one task
 DUMMY_ACTION=[0,0,0,0,0,0,-1]
 #============================
@@ -126,14 +126,10 @@ def run_task(model:str,iscpr=False,savepath=result_save_path):
                 action_plan = collections.deque()
                 logging.info(f"Episode {episode+1}/{episodes_times},PROMPT:{PROMPT},Env:{env.env_metadata()}")
                 t=0
-                if t < num_steps_wait:
+                while t < num_steps_wait:
                     obs, reward, done, info = env.step(DUMMY_ACTION)
                     # env.render()
                     t += 1
-                
-                replan_steps=10
-                rotate_scale=1.0
-                pos_scale=1.0
                 
                 while step < HORIZON:
                     if SAVEVIDEO:
@@ -141,19 +137,8 @@ def run_task(model:str,iscpr=False,savepath=result_save_path):
                     if not action_plan :
                         new_obs, image_for_first_frame = build_obs_ur5(obs,step,iscpr=iscpr)
                         action_chunk = policy.infer(new_obs)["actions"]
-                        if all(x==y for x,y in zip(action_chunk[0],action_chunk[1])):
-                            replan_steps=1
-                            pos_scale=2.0
-                            rotate_scale=0.01
-                            # logging.warning("same chunk,set step=1")
-                        else:
-                            replan_steps=10
-                            pos_scale=1.0
-                            rotate_scale=1.0   
-                        action_plan.extend(action_chunk[:replan_steps])
+                        action_plan.extend(action_chunk[:10])
                     action = action_plan.popleft()[:].copy()
-                    action[0:3]=action[0:3]*pos_scale
-                    action[3:6]=action[3:6]*rotate_scale
                     obs, _, _, _ = env.step(action) # play action
                     done=env._check_success() #use env._check_success() to check success directly
                     if step == 0 and iscpr:

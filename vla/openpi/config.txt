@@ -27,16 +27,12 @@ class LeRobotUR5DataConfig(DataConfigFactory):
             outputs=[ur5_policy.UR5Outputs()],
         )
 
-        # Convert absolute actions to delta actions.
-        # By convention, we do not convert the gripper action (7th dimension).
-        delta_action_mask = _transforms.make_bool_mask(6, -1)
-        data_transforms = data_transforms.push(
-            inputs=[_transforms.DeltaActions(delta_action_mask)],
-            outputs=[_transforms.AbsoluteActions(delta_action_mask)],
-        )
+        # 注意: 不要做 DeltaActions/AbsoluteActions。300MixLift 数据集的动作本身就是
+        # EEF-delta([-1,1], rx=ry=0, 匹配 OSC_POSE 控制器)。若加 AbsoluteActions,
+        # 推理时会把关节 state 误加到 EEF-delta 上 → 动作 ±3~6 撑爆 OSC_POSE → 成功率恒为 0。
         model_transforms = ModelTransformFactory()(model_config)
         return dataclasses.replace(
-            self.create_base_config(assets_dirs),
+            self.create_base_config(assets_dirs, model_config),  # 当前 openpi API 需要 model_config
             repack_transforms=repack_transform,
             data_transforms=data_transforms,
             model_transforms=model_transforms,

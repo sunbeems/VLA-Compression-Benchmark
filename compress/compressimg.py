@@ -24,17 +24,19 @@ from compressai.zoo import (
 import uuid, shutil
 CAMERARESOLUTION = 256 * 256 
 MODELLIST = [
-    'mbt2018_mean',
-    'mbt2018',
-    'cheng2020_attn',
-    'bmshj2018_factorized',
-    'bmshj2018_hyperprior',
-    'cheng2020_anchor',
-    'jpeg',
-    'webp',
-    # 'lichpcm',
-    # 'dcae',
-    # 'rwkv',
+    # 仅保留在 MODELQUADOWN 中有配对表、且无需外部仓库的 codec。
+    # 注意：mbt2018_mean / cheng2020_attn / bmshj2018_factorized 在 MODELQUADOWN 中没有条目，
+    # 若放进 MODELLIST 会在主循环 MODELQUADOWN[model] 处触发 KeyError 崩溃。
+    'hevc',   # 本次 HEVC 实验(按目标 bpp 跑)
+    # ↓ 上一个实验(摸最低 BPP)的 codec 组，需要时取消注释、并注释掉上面的 hevc
+    # 'cheng2020_anchor',
+    # 'mbt2018',
+    # 'bmshj2018_hyperprior',
+    # 'jpeg',
+    # 'webp',
+    # 'lichpcm',   # 需 clone https://github.com/lyq133/LIC-HPCM 到 compress/codec/
+    # 'dcae',      # 需 clone https://github.com/CVL-UESTC/DCAE 到 compress/codec/
+    # 'rwkv',      # 需 clone https://github.com/sjtu-medialab/RwkvCompress 到 compress/codec/
 ]
 MODELQUALITY = {
     'mbt2018_mean': [1, 2, 3, 4, 5, 6, 7, 8],
@@ -65,6 +67,8 @@ MODELQUADOWN={
     "bmshj2018_hyperprior":[[1,'1/4'],[1,'1/2'],[1,'3/4'],[2,'1']],
     "jpeg":[[5,'1/8'],[10,'1/8'],[20,'1/8'],[40,'1/8'],[10,'1/4']],
     "webp":[[5,'1/8'],[5,'1/4'],[10,'3/8'],[10,'1/2'],[20,'1/2'],[40,'1/2']],
+    # HEVC(HEIF/x265): 第一个槽 = 目标 bpp；HEVCCodec 每帧二分 quality 命中该 bpp
+    "hevc":[[0.8,'1'],[0.6,'1'],[0.4,'1'],[0.2,'1'],[0.1,'1']],
     'lichpcm':[[1,'1/8'],[1,'1/4'],[1,'1/2'],[1,'3/4'],[1,'1'],[3,'1']],
     'dcae':[[1,'1/8'],[1,'1/4'],[1,'1/2'],[1,'3/4'],[1,'1'],[3,'1']],
     'rwkv':[[1,'1/8'],[1,'1/4'],[1,'1/2'],[1,'3/4'],[1,'1'],[3,'1']],
@@ -161,6 +165,50 @@ class JpegCodec(PillowCodec):
 class WebpCodec(PillowCodec):
     def __init__(self, quality):
         super().__init__(quality, 'webp')
+
+
+class HEVCCodec(Codec):
+    """HEVC intra-frame codec via pillow-heif (libheif + x265)，按目标 bpp 控制。
+
+    quality 参数在这里表示 **目标 bpp**（如 0.8）。每帧二分搜索 HEIF
+    quality(1-100，bpp 单调递增) 使该帧编码 bpp 最接近目标，从而不受
+    轨迹/画面分布漂移影响，平均 bpp 紧贴目标。全分辨率、不做空间下采样。
+    """
+
+    _opener_registered = False
+
+    def __init__(self, quality):
+        super().__init__(quality)
+        self.target_bpp = float(quality)
+        if not HEVCCodec._opener_registered:
+            import pillow_heif
+            pillow_heif.register_heif_opener()
+            HEVCCodec._opener_registered = True
+
+    def _encode(self, img, q):
+        tmp = io.BytesIO()
+        img.save(tmp, format='HEIF', quality=int(q))
+        bpp = tmp.getbuffer().nbytes * 8 / CAMERARESOLUTION
+        return tmp, bpp
+
+    def compress(self, image_array):
+        img = Image.fromarray(image_array)
+        target = self.target_bpp
+        lo, hi = 1, 100
+        best = None  # (abs_err, bpp, buffer)
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            tmp, bpp = self._encode(img, mid)
+            err = abs(bpp - target)
+            if best is None or err < best[0]:
+                best = (err, bpp, tmp)
+            if bpp < target:
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        best[2].seek(0)
+        rec = np.array(Image.open(best[2]).convert('RGB'), dtype=np.uint8)
+        return rec, best[1]
 
 
 class CompressAICodec(Codec):
@@ -370,7 +418,7 @@ class COMPRESSIMG:
             codec_map = {
                 'jpeg': JpegCodec,
                 'webp': WebpCodec,
-                # 'hevc': HEVCCodec,
+                'hevc': HEVCCodec,
                 # 'vvc': VVCCodec,
                 'lichpcm': LICHPCMCodec,
                 'dcae': DCAECodec,
